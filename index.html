@@ -2047,7 +2047,8 @@ function _sanitizeSongsForSave(arr){
   }
   return songs2;
 }
-function _docPayload(doc){return{name:doc.label||'(無題)',songs:_sanitizeSongsForSave(doc.songs),members:JSON.parse(JSON.stringify(doc.members||[]))};}
+function _docPayload(doc){return{name:doc.label||'(無題)',songs:_sanitizeSongsForSave(doc.songs),members:[]}; // セットリスト全体のメンバーは持たない（各曲のメンバーは曲データ内）
+}
 
 // ── 保存・PDF（アクティブなセットリスト / 開いている全て） ──
 function docSaveJson(){
@@ -2103,30 +2104,23 @@ function newPrompterDoc(){
   _pushPrompterDoc('新規セットリスト',[],[]);
   var e=document.getElementById('doc-name');if(e){e.focus();e.select();}
 }
-function _mergeDocMembers(list,override){
-  var d=_curDoc();if(!d||!list)return;
-  if(!d.members)d.members=[];
-  for(var i=0;i<list.length;i++){
-    var m=list[i];if(!m||!m.name)continue;
-    var f=null;
-    for(var j=0;j<d.members.length;j++){if(d.members[j].name===m.name){f=d.members[j];break;}}
-    if(!f)d.members.push({id:m.id,name:m.name,color:m.color});
-    else if(override)f.color=m.color;
-  }
-  prompterSlMembers=d.members;
+// 曲が実際にパート担当として使っているメンバー名の集合
+function _songUsedPartNames(song){
+  var used={};
+  (song.pages||[]).forEach(function(pg){(pg.lines||[]).forEach(function(l){
+    (l.parts||[]).forEach(function(n){used[n]=true;});
+    (l.segments||[]).forEach(function(sg){(sg.parts||[]).forEach(function(n){used[n]=true;});});
+  });});
+  return used;
 }
-// 曲データを複製し、セットリストメンバーを曲メンバーへマージして色情報を確保する（同名はセットリスト側の色を優先）
-function _normalizeSongForDoc(s,slMembers){
+// 曲データを複製する。メンバー・パート担当は「その曲自身のもの」だけを持つ（セットリスト全体で混ぜない）。
+// pruneUnused=true は、他の曲のメンバーが混入していた保存データ(旧バージョン)を直すため、その曲で使われていないメンバーを外す。
+function _normalizeSongForDoc(s,pruneUnused){
   var c=JSON.parse(JSON.stringify(s));
   if(c._track===undefined)c._track='';
   c.pages=_dropSoleBlankPage(c.pages); // すでに保存済みの「タイトルだけなのに空白ページが1枚ある」曲も読み込み時に直す
-  var merged=(c.members||[]).slice();
-  for(var mi=0;mi<(slMembers||[]).length;mi++){
-    var sm=slMembers[mi],found=false;
-    for(var mj=0;mj<merged.length;mj++){if(merged[mj].name===sm.name){merged[mj]=sm;found=true;break;}}
-    if(!found)merged.push(sm);
-  }
-  c.members=merged;
+  c.members=c.members||[];
+  if(pruneUnused){var used=_songUsedPartNames(c);c.members=c.members.filter(function(m){return m&&used[m.name];});}
   return c;
 }
 // ファイルを開く: setlistbook は中の全セットリストを、setlist は1つを、曲JSONは1曲のセットリストをタブとして追加
@@ -2150,9 +2144,10 @@ function openDocFiles(input){
         if(incoming&&incoming.length){
           _lastBookName=file.name;
           for(var k=0;k<incoming.length;k++){
-            var sl=incoming[k]||{};var slMembers=sl.members||[];
-            var songsArr=(sl.songs||[]).map(function(s){return _normalizeSongForDoc(s,slMembers);});
-            prompterDocs.push({label:sl.name||file.name,songs:songsArr,members:slMembers,audioMap:{},audioTiming:{}});
+            var sl=incoming[k]||{};
+            var polluted=(sl.members||[]).length>0; // 旧バージョンが保存した、全曲のメンバーが各曲に混ざったデータ
+            var songsArr=(sl.songs||[]).map(function(s){return _normalizeSongForDoc(s,polluted);});
+            prompterDocs.push({label:sl.name||file.name,songs:songsArr,members:[],audioMap:{},audioTiming:{}});
             if(firstNew<0)firstNew=prompterDocs.length-1;
           }
         } else ng.push(file.name);
@@ -2174,9 +2169,7 @@ function docAddSongsFromJson(inp){
     if(!_curDoc())_pushPrompterDoc('新規セットリスト',[],[]);
     var snap=_posSnapshot();
     for(var j=0;j<list.length;j++){
-      var c=_normalizeSongForDoc(list[j],[]);
-      prompterSongs.push(c);
-      _mergeDocMembers(c.members,false);
+      prompterSongs.push(_normalizeSongForDoc(list[j],false));
     }
     _rebuildPrompterKeepPos(snap);
   }
@@ -2322,7 +2315,6 @@ function closeSlSongDetail(discard){
     if(s){
       snap=_posSnapshot();
       s.title=entry.title;s.artist=entry.artist;s.pages=entry.pages;s.members=entry.members;
-      _mergeDocMembers(entry.members,true); // 編集したメンバー色をセットリスト側にも反映（セットリスト側の色が優先されるため）
       saved=true;
     }
   } else if(slDetailIsNew){
