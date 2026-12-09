@@ -2267,7 +2267,16 @@ function _docRemoveSong(i){
 }
 // confirm()はWebView環境でブロックされることがあるため「もう一度タップで確定」方式にする
 function songDeleteTap(i){
-  if(_songDelArm===i){clearTimeout(_songDelTimer);_songDelArm=-1;_docRemoveSong(i);return;}
+  if(_songDelArm===i){
+    clearTimeout(_songDelTimer);_songDelArm=-1;
+    if(typeof _audioIsPlaying!=='undefined'&&_audioIsPlaying&&_audioKey===_siKey(i)){
+      var _t=(prompterSongs[i]&&prompterSongs[i].title)||'(無題)';
+      renderAudioList();
+      _appConfirm('「'+_t+'」の音源を再生中です。\nこの曲を削除すると再生が止まります。削除しますか？','削除する',function(){_docRemoveSong(i);});
+      return;
+    }
+    _docRemoveSong(i);return;
+  }
   _songDelArm=i;renderAudioList();
   clearTimeout(_songDelTimer);
   _songDelTimer=setTimeout(function(){_songDelArm=-1;renderAudioList();},3000);
@@ -2359,8 +2368,42 @@ function switchPrompterDoc(idx){
   if(infoEl)infoEl.textContent='読込済: '+d.label+' ('+d.songs.length+'曲)';
   renderPrompterDocTabs();
 }
+// アプリ内の確認ダイアログ（WebView環境でconfirm()がブロックされることがあるため自前で表示する）
+function _appConfirm(msg,okLabel,onOk){
+  var old=document.getElementById('app-confirm');if(old&&old.parentNode)old.parentNode.removeChild(old);
+  var ov=document.createElement('div');ov.id='app-confirm';
+  ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:100001;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px;';
+  var box=document.createElement('div');
+  box.style.cssText='background:#1e1e2e;border:1px solid #66a;border-radius:12px;padding:18px;max-width:420px;width:100%;color:#fff;font-size:15px;line-height:1.6;box-shadow:0 8px 30px rgba(0,0,0,.6);';
+  var p=document.createElement('div');p.textContent=msg;p.style.marginBottom='14px';p.style.whiteSpace='pre-line';
+  var row=document.createElement('div');row.style.cssText='display:flex;gap:8px;justify-content:flex-end;';
+  var no=document.createElement('button');no.className='btn';no.textContent='キャンセル';
+  var ok=document.createElement('button');ok.className='btn primary';ok.textContent=okLabel||'OK';ok.style.background='#c0392b';
+  function close(){if(ov.parentNode)ov.parentNode.removeChild(ov);}
+  no.onclick=close;ok.onclick=function(){close();onOk();};
+  ov.onclick=function(e){if(e.target===ov)close();};
+  row.appendChild(no);row.appendChild(ok);box.appendChild(p);box.appendChild(row);ov.appendChild(box);document.body.appendChild(ov);
+  no.focus();
+}
+// 音源の再生中にブラウザ（タブ・ウィンドウ）を閉じる／再読み込みしようとしたら、ブラウザの確認メッセージを出す
+window.addEventListener('beforeunload',function(e){
+  if(typeof _audioIsPlaying!=='undefined'&&_audioIsPlaying){
+    e.preventDefault();
+    e.returnValue='音源を再生中です。このページを閉じると再生が止まります。';
+    return e.returnValue;
+  }
+});
+// セットリスト(タブ)を閉じる: 再生中の音源がそのセットリストのものなら確認してから閉じる
 function closePrompterDoc(idx,ev){
   if(ev){ev.stopPropagation();ev.preventDefault();}
+  var d=prompterDocs[idx];if(!d)return;
+  if(idx===prompterActiveDoc&&typeof _audioIsPlaying!=='undefined'&&_audioIsPlaying){
+    _appConfirm('「'+(d.label||'(無題)')+'」の音源を再生中です。\nこのセットリストを閉じると再生が止まります。閉じますか？','閉じる',function(){_closePrompterDocNow(idx);});
+    return;
+  }
+  _closePrompterDocNow(idx);
+}
+function _closePrompterDocNow(idx){
   forceCloseSlSongDetail();
   var _rmDoc=prompterDocs.splice(idx,1)[0];
   if(_rmDoc&&_rmDoc.audioMap){ // Blob URLを解放
