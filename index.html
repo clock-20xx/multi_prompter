@@ -308,6 +308,39 @@ input[type=text],input[type=number],textarea{font-size:15px;padding:9px 11px;}
 .audio-assign-btn,.audio-align-btn,.audio-play-btn,.audio-del-btn{font-size:13px;padding:5px 9px;}
 .tab-bar{gap:4px;}.tab-btn{min-width:0;}
 @media (max-width:520px){.tab-btn{font-size:12px;padding:11px 1px;}.audio-row{flex-wrap:wrap;}.audio-row-title{min-width:40%;}}
+/* ===== タッチ端末(スマホ/iPad)対応 ===== */
+html{-webkit-text-size-adjust:100%;}
+button,.btn,.tab-btn,.list-item,.part-chip,label,input,select,textarea,.audio-row,#fs-main{touch-action:manipulation;}
+#fs{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;}
+#fs-main{touch-action:pan-y;}
+body{overscroll-behavior-y:contain;}
+#fs-close{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));}
+#fs-main{padding-top:calc(46px + env(safe-area-inset-top,0px));padding-left:max(clamp(12px,3vw,60px),env(safe-area-inset-left,0px));padding-right:max(clamp(12px,3vw,60px),env(safe-area-inset-right,0px));}
+#fs-status-bar{flex-wrap:wrap;row-gap:6px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));}
+#fs-audio-bar{padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px));}
+.fs-nav-btn{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);color:#ddd;border-radius:6px;padding:4px 14px;font-size:14px;cursor:pointer;flex-shrink:0;}
+.fs-nav-btn:active{background:rgba(255,255,255,.28);}
+.audio-row-handle{touch-action:none;}
+.audio-row.touch-drag{opacity:.55;}
+@media (pointer:coarse){
+  .btn,.btn.small,label.btn{min-height:42px;}
+  .tab-btn{min-height:44px;}
+  .part-chip{padding:8px 13px;font-size:14px;}
+  input[type=text],input[type=number],input[type=search],select,textarea{font-size:16px;}
+  .audio-row-handle{font-size:22px;padding:10px 12px;}
+  .audio-row button,.audio-row-track{min-height:40px;}
+  .audio-detail-btn,.audio-assign-btn,.audio-align-btn,.audio-play-btn,.audio-del-btn{min-height:40px;min-width:40px;}
+  .prompter-doc-tab button{min-width:36px;min-height:36px;}
+  #fs-close{padding:12px 18px;font-size:15px;}
+  .fs-open-btn{padding:10px 14px!important;font-size:14px!important;}
+  .fs-ap-ctrl{width:42px;height:42px;font-size:16px;}
+  #fs-ap-seek{height:30px;}
+  .fs-nav-btn{min-height:42px;min-width:56px;font-size:18px;}
+  #fs-status-bar button{min-height:40px;min-width:40px;padding:6px 14px!important;font-size:15px!important;}
+  .seg-split-gap{min-width:14px;}
+  input[type=range]{height:30px;}
+}
+@media (max-width:520px){#fs-dur-label{display:none;}#fs-status-bar{gap:8px;}#fs-ap-time{font-size:11px;}#fs-ap-fname{font-size:14px;}}
 </style>
 
 <div id="app">
@@ -533,6 +566,9 @@ input[type=text],input[type=number],textarea{font-size:15px;padding:9px 11px;}
     </div>
   </div>
   <div id="fs-status-bar">
+    <button class="fs-nav-btn" id="fs-nav-prev" onclick="fsNav(-1)" title="前のページ">&#9664;</button>
+    <button class="fs-nav-btn" id="fs-nav-play" onclick="fsTogglePlay()" title="自動送り 再生/停止">自動送り</button>
+    <button class="fs-nav-btn" id="fs-nav-next" onclick="fsNav(1)" title="次のページ">&#9654;</button>
     <div id="fs-status-song" style="display:none;"></div>
     <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
       <button onclick="changePageFontScale(-0.05)" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#ccc;border-radius:4px;padding:1px 8px;font-size:14px;cursor:pointer;">−</button>
@@ -1380,33 +1416,50 @@ function _syncBulkFromPages(){if(_bulkDirty)return;var ta=document.getElementByI
 document.addEventListener('input',function(e){if(e.target&&e.target.id==='bulk-input')_bulkDirty=true;});
 // ★ 一括入力から作り直すとき、歌詞が変わっていない行は担当・分割・コーラス設定、ページ時間を引き継ぐ
 function _carryOverAssignments(oldPages,newPages){
+  // 旧ページ(歌詞のみ)と新ページの全歌詞行を平坦化し、行テキストの最長一致(LCS)で対応づける。
+  // 一致した行は担当・分割・コーラス等の設定をすべて引き継ぐ。ページの追加/削除/行の挿入があっても設定がずれない
   var oldLy=[],oldIl=[];
   (oldPages||[]).forEach(function(p){if(isIL(p))oldIl.push(p);else if(!isTitlePage(p))oldLy.push(p);});
-  var used=[];oldLy.forEach(function(p){used.push((p.lines||[]).map(function(){return false;}));});
-  var k=0,il=0;
+  var O=[],N=[];
+  oldLy.forEach(function(p,pi){(p.lines||[]).forEach(function(l){O.push({l:l,t:lineFullText(l),pi:pi});});});
+  var newLy=newPages.filter(function(p){return !isIL(p);});
+  newLy.forEach(function(p,pi){p.lines.forEach(function(l,j){N.push({l:l,t:l.lyric,pi:pi,j:j});});});
+  var n=O.length,m=N.length,dp=[],i,j;
+  for(i=0;i<=n;i++){dp.push(new Array(m+1).fill(0));}
+  for(i=n-1;i>=0;i--)for(j=m-1;j>=0;j--)dp[i][j]=O[i].t===N[j].t?dp[i+1][j+1]+1:Math.max(dp[i+1][j],dp[i][j+1]);
+  var map=new Array(m).fill(-1);i=0;j=0;
+  while(i<n&&j<m){if(O[i].t===N[j].t){map[j]=i;i++;j++;}else if(dp[i+1][j]>=dp[i][j+1])i++;else j++;}
+  // 一致しなかった行: 前後の一致点にはさまれた区間で、同じ順番の旧行があれば担当・コーラス設定のみ引き継ぐ（歌詞を直した行）
+  var oldUsed=new Array(n).fill(false);map.forEach(function(x){if(x>=0)oldUsed[x]=true;});
+  var weak=new Array(m).fill(-1);
+  var jj=0;
+  while(jj<m){
+    if(map[jj]>=0){jj++;continue;}
+    var js=jj;while(jj<m&&map[jj]<0)jj++;
+    var lo=js>0?map[js-1]+1:0,hi=jj<m?map[jj]:n;
+    var free=[];for(var q=lo;q<hi;q++)if(!oldUsed[q])free.push(q);
+    if(free.length===jj-js){for(var r=0;r<free.length;r++)weak[js+r]=free[r];}
+  }
+  var skip={lyric:1};
+  N.forEach(function(x,k){
+    var nl=x.l,src=null,strong=map[k]>=0;
+    if(strong)src=O[map[k]].l;else if(weak[k]>=0)src=O[weak[k]].l;
+    if(!src)return;
+    nl.parts=(src.parts||[]).slice();
+    if(src.chorusEditMode)nl.chorusEditMode=true;
+    if(strong){
+      Object.keys(src).forEach(function(key){if(!skip[key]&&key!=='parts'&&key!=='chorusEditMode'&&key!=='segments')nl[key]=JSON.parse(JSON.stringify(src[key]));});
+      if(src.segments&&src.segments.length){nl.segments=JSON.parse(JSON.stringify(src.segments));nl.lyric='';}
+    }
+  });
+  // ページ時間: 全行が同じ旧ページの行と一致し、行数も同じなら引き継ぐ。間奏は順番で引き継ぐ
+  var base=0,il=0;
   newPages.forEach(function(np){
     if(isIL(np)){if(oldIl[il]&&oldIl[il].dur)np.dur=oldIl[il].dur;il++;return;}
-    var op=oldLy[k],allSame=!!op&&(op.lines||[]).length===np.lines.length;
-    np.lines.forEach(function(nl,j){
-      var t=nl.lyric,src=null,sk=-1,sj=-1;
-      if(op&&op.lines[j]&&!used[k][j]&&lineFullText(op.lines[j])===t){src=op.lines[j];sk=k;sj=j;}
-      else{
-        for(var a=0;a<oldLy.length&&!src;a++){
-          for(var b=0;b<(oldLy[a].lines||[]).length;b++){
-            if(!used[a][b]&&lineFullText(oldLy[a].lines[b])===t&&(oldLy[a].lines[b].segments&&oldLy[a].lines[b].segments.length||(oldLy[a].lines[b].parts||[]).length||oldLy[a].lines[b].chorusEditMode)){src=oldLy[a].lines[b];sk=a;sj=b;break;}
-          }
-        }
-      }
-      if(src){
-        used[sk][sj]=true;
-        nl.parts=(src.parts||[]).slice();
-        if(src.chorusEditMode)nl.chorusEditMode=true;
-        if(src.segments&&src.segments.length){nl.segments=JSON.parse(JSON.stringify(src.segments));nl.lyric='';}
-      }
-      if(!op||!op.lines[j]||lineFullText(op.lines[j])!==t)allSame=false;
-    });
-    if(allSame&&op.dur)np.dur=op.dur;
-    k++;
+    var idx=[];np.lines.forEach(function(l,j){for(var k=0;k<N.length;k++)if(N[k].l===l){idx.push(k);break;}});
+    var ps=idx.map(function(k){return map[k]>=0?O[map[k]].pi:-1;});
+    var p0=ps[0];
+    if(p0>=0&&ps.every(function(v){return v===p0;})&&(oldLy[p0].lines||[]).length===np.lines.length&&oldLy[p0].dur)np.dur=oldLy[p0].dur;
   });
   return newPages;
 }
@@ -2707,6 +2760,43 @@ document.addEventListener('keydown',function(e){
 var tSX=0;
 document.getElementById('fs-main').addEventListener('touchstart',function(e){tSX=e.touches[0].clientX;},{passive:true});
 document.getElementById('fs-main').addEventListener('touchend',function(e){var dx=tSX-e.changedTouches[0].clientX;if(Math.abs(dx)>40){if(dx>0)fsNav(1);else fsNav(-1);}},{passive:true});
+// ===== タッチ操作: 全画面のタップでページ送り（左30%=戻る／それ以外=進む。スワイプは従来どおり） =====
+(function(){
+  var fm=document.getElementById('fs-main');if(!fm)return;
+  var sx=0,sy=0,st=0;
+  fm.addEventListener('touchstart',function(e){var t=e.touches[0];sx=t.clientX;sy=t.clientY;st=Date.now();},{passive:true});
+  fm.addEventListener('touchend',function(e){
+    if(!fsOpen||e.changedTouches.length!==1)return;
+    var t=e.changedTouches[0];
+    if(Math.abs(t.clientX-sx)>10||Math.abs(t.clientY-sy)>10||Date.now()-st>450)return;
+    var r=fm.getBoundingClientRect();
+    fsNav((t.clientX-r.left)<r.width*0.3?-1:1);
+  },{passive:true});
+})();
+// ===== タッチ操作: 曲順の並び替え（☰ をドラッグ。PCのドラッグ&ドロップと併用） =====
+(function(){
+  var el=document.getElementById('audio-list');if(!el)return;
+  var src=-1,over=null,row0=null;
+  function clearOver(){var rs=el.querySelectorAll('.drop-over');for(var i=0;i<rs.length;i++)rs[i].classList.remove('drop-over');}
+  el.addEventListener('touchstart',function(e){
+    var hd=e.target&&e.target.closest?e.target.closest('.audio-row-handle'):null;if(!hd)return;
+    src=parseInt(hd.getAttribute('data-i'),10);over=null;row0=hd.closest('.audio-row');if(row0)row0.classList.add('touch-drag');
+  },{passive:true});
+  el.addEventListener('touchmove',function(e){
+    if(src<0)return;e.preventDefault();
+    var t=e.touches[0];
+    if(t.clientY<70)window.scrollBy(0,-14);else if(t.clientY>window.innerHeight-70)window.scrollBy(0,14);
+    var tg=document.elementFromPoint(t.clientX,t.clientY);var r=tg&&tg.closest?tg.closest('.audio-row'):null;
+    clearOver();over=null;if(r&&r.getAttribute('data-i')!==null){r.classList.add('drop-over');over=parseInt(r.getAttribute('data-i'),10);}
+  },{passive:false});
+  function end(commit){
+    if(src<0)return;
+    var from=src,to=over;src=-1;over=null;clearOver();if(row0)row0.classList.remove('touch-drag');row0=null;
+    if(commit&&to!==null&&to!==from&&!isNaN(to))moveSongTo(from,to);
+  }
+  el.addEventListener('touchend',function(){end(true);},{passive:true});
+  el.addEventListener('touchcancel',function(){end(false);},{passive:true});
+})();
 window.addEventListener('resize',function(){if(fsOpen&&fsCurrentPages().length)setTimeout(fsRender,30);if(pages.length)renderPage();});
 renderSongList();clearPrompter();renderDocPanel();
 
